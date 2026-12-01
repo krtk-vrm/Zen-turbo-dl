@@ -3,18 +3,21 @@
     "property": "mod.turbodl.rpcUrl",
     "label": "aria2 JSON-RPC URL",
     "type": "string",
-    "defaultValue": "http://localhost:6800/jsonrpc"
+    "defaultValue": "http://localhost:6800/jsonrpc",
+    "placeholder": "http://localhost:6800/jsonrpc"
   },
   {
     "property": "mod.turbodl.minSizeMb",
     "label": "Minimum Download Size (MB)",
     "type": "string",
-    "defaultValue": "10"
+    "defaultValue": "10",
+    "placeholder": "10"
   },
   {
     "property": "mod.turbodl.connections",
     "label": "Max Connections (1-16)",
     "type": "string",
-    "defaultValue": "16"
+    "defaultValue": "16",
+    "placeholder": "16"
   }
 ]

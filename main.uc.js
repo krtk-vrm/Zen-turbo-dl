@@ -1,10 +1,14 @@
 (() => {
   "use strict";
 
+  const LOG_PREFIX = "[ZenTurboDL]";
+
   if (window.__zenTurboDlLoaded) {
+    console.log(LOG_PREFIX, "Already loaded in window:", window.location.href);
     return;
   }
   window.__zenTurboDlLoaded = true;
+  console.log(LOG_PREFIX, "Script loaded in", window.location.href);
 
   const { Downloads } = ChromeUtils.importESModule(
     "resource://gre/modules/Downloads.sys.mjs"
@@ -28,6 +32,7 @@
   const MAX_POLL_ERRORS = 3;
 
   const handledDownloads = new WeakSet();
+  const deferredDownloads = new WeakSet();
   const trackedGids = new Set();
 
   let downloadList = null;
@@ -36,6 +41,8 @@
   let pollInFlight = false;
   let consecutivePollErrors = 0;
   let rpcRequestId = 0;
+  let cleanedUp = false;
+  let startupObserver = null;
 
   function getPrefString(name, fallback) {
     try {
@@ -50,7 +57,8 @@
       if (prefType === Services.prefs.PREF_INT) {
         return String(Services.prefs.getIntPref(name));
       }
-    } catch (_error) {
+    } catch (error) {
+      console.error(LOG_PREFIX, "Failed reading pref", name, error);
       return fallback;
     }
     return fallback;
@@ -124,7 +132,7 @@
 
   function extractCookieHeader(parsedUrl, source) {
     if (!Services.cookies || !parsedUrl) {
-      return "";
+      return { header: "", count: 0 };
     }
     const originAttributes = {};
     if (source && typeof source.userContextId === "number") {
@@ -140,8 +148,9 @@
         parsedUrl.hostname,
         originAttributes
       );
-    } catch (_error) {
-      return "";
+    } catch (error) {
+      console.error(LOG_PREFIX, "Services.cookies.getCookiesFromHost failed:", error);
+      return { header: "", count: 0 };
     }
 
     const isHttps = parsedUrl.protocol === "https:";
@@ -161,7 +170,10 @@
       pairs.push(cookie.name + "=" + cookie.value);
     }
 
-    return pairs.join("; ");
+    return {
+      header: pairs.join("; "),
+      count: pairs.length,
+    };
   }
 
   function extractRefererHeader(source) {
@@ -202,27 +214,62 @@
 
   function buildHeaders(parsedUrl, source) {
     const headers = [];
-    const cookieHeader = extractCookieHeader(parsedUrl, source);
-    if (cookieHeader.length > 0) {
-      headers.push("Cookie: " + cookieHeader);
+    const cookieResult = extractCookieHeader(parsedUrl, source);
+    if (cookieResult.header.length > 0) {
+      headers.push("Cookie: " + cookieResult.header);
     }
     const refererHeader = extractRefererHeader(source);
     if (refererHeader.length > 0) {
       headers.push("Referer: " + refererHeader);
     }
+    console.log(
+      LOG_PREFIX,
+      "Header extraction:",
+      "url=" + parsedUrl.href,
+      "cookieCount=" + String(cookieResult.count),
+      "hasReferer=" + String(refererHeader.length > 0)
+    );
     return headers;
+  }
+
+  function getFetchContext() {
+    try {
+      if (typeof Cu !== "undefined" && typeof Cu.getGlobalForObject === "function") {
+        const systemGlobal = Cu.getGlobalForObject(Services);
+        if (
+          systemGlobal &&
+          typeof systemGlobal.fetch === "function" &&
+          typeof systemGlobal.AbortController === "function"
+        ) {
+          return {
+            fetchFn: systemGlobal.fetch.bind(systemGlobal),
+            AbortControllerCtor: systemGlobal.AbortController,
+            label: "system-global",
+          };
+        }
+      }
+    } catch (error) {
+      console.error(LOG_PREFIX, "Unable to resolve system global fetch:", error);
+    }
+    return {
+      fetchFn: window.fetch.bind(window),
+      AbortControllerCtor: window.AbortController,
+      label: "window",
+    };
   }
 
   async function callAria2(rpcUrl, method, params) {
     rpcRequestId += 1;
-    const controller = new AbortController();
+    const fetchContext = getFetchContext();
+    const controller = new fetchContext.AbortControllerCtor();
     const timeoutId = window.setTimeout(() => {
       controller.abort();
     }, RPC_TIMEOUT_MS);
 
     try {
-      const response = await fetch(rpcUrl, {
+      const response = await fetchContext.fetchFn(rpcUrl, {
         method: "POST",
+        credentials: "omit",
         headers: {
           "Content-Type": "application/json",
         },
@@ -305,11 +352,27 @@
     return Math.min(100, Math.max(0, rawPercent));
   }
 
+  function getHudContainer() {
+    if (document.body) {
+      return document.body;
+    }
+    if (document.documentElement) {
+      return document.documentElement;
+    }
+    return null;
+  }
+
   function ensureHud() {
     const existing = document.getElementById(HUD_ID);
     if (existing) {
       return existing;
     }
+    const container = getHudContainer();
+    if (!container) {
+      console.error(LOG_PREFIX, "HUD container unavailable (no document.body or documentElement)");
+      return null;
+    }
+
     const hud = document.createElementNS(HTML_NS, "div");
     hud.id = HUD_ID;
     hud.hidden = true;
@@ -324,10 +387,8 @@
     hud.appendChild(header);
     hud.appendChild(list);
 
-    const root = document.documentElement;
-    if (root) {
-      root.appendChild(hud);
-    }
+    container.appendChild(hud);
+    console.log(LOG_PREFIX, "HUD injected into", container.tagName);
     return hud;
   }
 
@@ -346,6 +407,9 @@
 
   function renderHud(items) {
     const hud = ensureHud();
+    if (!hud) {
+      return;
+    }
     const list = hud.querySelector(".zen-turbo-list");
     if (!list) {
       return;
@@ -440,8 +504,9 @@
       } else {
         stopPolling();
       }
-    } catch (_error) {
+    } catch (error) {
       consecutivePollErrors += 1;
+      console.error(LOG_PREFIX, "aria2.tellActive poll error:", error);
       if (consecutivePollErrors >= MAX_POLL_ERRORS) {
         trackedGids.clear();
         stopPolling();
@@ -458,7 +523,7 @@
     pollActiveDownloads();
   }
 
-  function shouldIntercept(download, minSizeMb) {
+  function shouldIntercept(download, minSizeMb, eventName) {
     if (!download || handledDownloads.has(download)) {
       return false;
     }
@@ -481,19 +546,64 @@
     if (!parsedUrl) {
       return false;
     }
-    if (typeof download.totalBytes !== "number" || download.totalBytes <= 0) {
-      return false;
-    }
+
+    const totalBytes = download.totalBytes;
     const minBytes = minSizeMb * 1024 * 1024;
-    if (download.totalBytes < minBytes) {
+
+    if (minSizeMb === 0) {
+      console.log(
+        LOG_PREFIX,
+        "Size check passed on",
+        eventName,
+        "(minSizeMb=0 immediate handoff):",
+        "totalBytes=" + String(totalBytes),
+        "url=" + parsedUrl.href
+      );
+      return true;
+    }
+
+    if (typeof totalBytes !== "number" || totalBytes <= 0) {
+      if (!deferredDownloads.has(download)) {
+        deferredDownloads.add(download);
+        console.log(
+          LOG_PREFIX,
+          "Size check deferred on",
+          eventName + ":",
+          "totalBytes=" + String(totalBytes),
+          "waiting for onDownloadChanged",
+          "(minSizeMb=" + String(minSizeMb) + ")"
+        );
+      }
       return false;
     }
+
+    if (totalBytes < minBytes) {
+      console.log(
+        LOG_PREFIX,
+        "Size check skipped on",
+        eventName + ":",
+        "totalBytes=" + String(totalBytes),
+        "< minBytes=" + String(minBytes),
+        "(minSizeMb=" + String(minSizeMb) + ")"
+      );
+      handledDownloads.add(download);
+      return false;
+    }
+
+    console.log(
+      LOG_PREFIX,
+      "Size check passed on",
+      eventName + ":",
+      "totalBytes=" + String(totalBytes),
+      ">= minBytes=" + String(minBytes),
+      "(minSizeMb=" + String(minSizeMb) + ")"
+    );
     return true;
   }
 
-  async function handleDownload(download) {
+  async function handleDownload(download, eventName) {
     const settings = getSettings();
-    if (!shouldIntercept(download, settings.minSizeMb)) {
+    if (!shouldIntercept(download, settings.minSizeMb, eventName)) {
       return;
     }
 
@@ -525,77 +635,187 @@
       }
     }
 
+    const fetchContext = getFetchContext();
+    console.log(
+      LOG_PREFIX,
+      "Calling aria2.addUri via",
+      fetchContext.label,
+      "at",
+      settings.rpcUrl,
+      "for",
+      parsedUrl.href,
+      "connections=" + String(settings.connections),
+      "dir=" + String(options.dir || ""),
+      "out=" + String(options.out || "")
+    );
+
     let gid = null;
     try {
       gid = await callAria2(settings.rpcUrl, "aria2.addUri", [
         [parsedUrl.href],
         options,
       ]);
-    } catch (_error) {
+    } catch (error) {
+      console.error(
+        LOG_PREFIX,
+        "aria2.addUri failed; leaving Zen download untouched:",
+        error
+      );
       return;
     }
 
     if (typeof gid !== "string" || gid.length === 0) {
+      console.error(LOG_PREFIX, "aria2.addUri returned invalid GID:", gid);
       return;
     }
 
+    console.log(LOG_PREFIX, "aria2.addUri succeeded; GID=" + gid);
+
     try {
       await download.cancel();
-    } catch (_error) {
+      console.log(LOG_PREFIX, "Cancelled Zen download for GID=" + gid);
+    } catch (error) {
+      console.error(LOG_PREFIX, "download.cancel() failed:", error);
     }
 
     try {
       await download.removePartialData();
-    } catch (_error) {
+      console.log(LOG_PREFIX, "Removed Zen partial data for GID=" + gid);
+    } catch (error) {
+      console.error(LOG_PREFIX, "download.removePartialData() failed:", error);
     }
 
     try {
       await callAria2(settings.rpcUrl, "aria2.unpause", [gid]);
-    } catch (_error) {
+      console.log(LOG_PREFIX, "Unpaused aria2 download GID=" + gid);
+    } catch (error) {
+      console.error(LOG_PREFIX, "aria2.unpause failed for GID=" + gid + ":", error);
     }
 
     trackedGids.add(gid);
     startPolling();
   }
 
+  function waitForBrowserStartup() {
+    if (window.gBrowserInit && window.gBrowserInit.delayedStartupFinished) {
+      console.log(LOG_PREFIX, "Browser delayed startup already finished");
+      return Promise.resolve();
+    }
+
+    console.log(LOG_PREFIX, "Waiting for browser-delayed-startup-finished");
+    return new Promise((resolve) => {
+      startupObserver = {
+        observe(subject, topic) {
+          if (topic === "browser-delayed-startup-finished" && subject === window) {
+            try {
+              Services.obs.removeObserver(
+                startupObserver,
+                "browser-delayed-startup-finished"
+              );
+            } catch (_error) {
+            }
+            startupObserver = null;
+            console.log(LOG_PREFIX, "Received browser-delayed-startup-finished");
+            resolve();
+          }
+        },
+      };
+      Services.obs.addObserver(
+        startupObserver,
+        "browser-delayed-startup-finished"
+      );
+    });
+  }
+
   function cleanup() {
+    if (cleanedUp) {
+      return;
+    }
+    cleanedUp = true;
+
+    if (startupObserver) {
+      try {
+        Services.obs.removeObserver(
+          startupObserver,
+          "browser-delayed-startup-finished"
+        );
+      } catch (_error) {
+      }
+      startupObserver = null;
+    }
+
     stopPolling();
+
     if (downloadList && downloadView) {
       try {
         downloadList.removeView(downloadView);
-      } catch (_error) {
+      } catch (error) {
+        console.error(LOG_PREFIX, "removeView failed:", error);
       }
     }
+
     const hud = document.getElementById(HUD_ID);
     if (hud && hud.parentNode) {
       hud.parentNode.removeChild(hud);
     }
+
+    window.__zenTurboDlLoaded = false;
+    console.log(LOG_PREFIX, "Cleaned up mod instance");
   }
 
   async function init() {
+    window.addEventListener("unload", cleanup, { once: true });
+    if (typeof window.addUnloadListener === "function") {
+      window.addUnloadListener(cleanup);
+    }
+
+    await waitForBrowserStartup();
+    if (cleanedUp) {
+      return;
+    }
+
+    ensureHud();
+
     try {
       downloadList = await Downloads.getList(Downloads.ALL);
-    } catch (_error) {
+      console.log(LOG_PREFIX, "Acquired Downloads.getList(Downloads.ALL)");
+    } catch (error) {
+      console.error(LOG_PREFIX, "Downloads.getList(Downloads.ALL) failed:", error);
       return;
     }
 
     downloadView = {
       onDownloadAdded(download) {
-        handleDownload(download);
+        let url = "";
+        if (download && download.source) {
+          url = download.source.url;
+        }
+        let bytes = undefined;
+        if (download) {
+          bytes = download.totalBytes;
+        }
+        console.log(
+          LOG_PREFIX,
+          "onDownloadAdded:",
+          "url=" + String(url),
+          "totalBytes=" + String(bytes)
+        );
+        handleDownload(download, "onDownloadAdded");
       },
       onDownloadChanged(download) {
-        handleDownload(download);
+        handleDownload(download, "onDownloadChanged");
       },
     };
 
     try {
       await downloadList.addView(downloadView);
-    } catch (_error) {
-      return;
+      console.log(LOG_PREFIX, "Registered downloadView on Downloads.ALL");
+    } catch (error) {
+      console.error(LOG_PREFIX, "downloadList.addView failed:", error);
     }
-
-    window.addEventListener("unload", cleanup, { once: true });
   }
 
-  init();
+  init().catch((error) => {
+    console.error(LOG_PREFIX, "Unhandled init error:", error);
+  });
 })();

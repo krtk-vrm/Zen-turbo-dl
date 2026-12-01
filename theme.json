@@ -2,9 +2,23 @@
   "id": "zen-turbo-dl",
   "name": "Zen Turbo DL",
   "description": "Accelerates large file downloads in Zen Browser via a local aria2 JSON-RPC daemon.",
+  "homepage": "https://github.com/krtk-vrm/Zen-turbo-dl",
   "author": "krtk-vrm",
-  "version": "1.0.0",
-  "preferences": "preferences.json",
-  "style": "chrome.css",
-  "script": "main.uc.js"
+  "version": "1.0.1",
+  "readme": "https://raw.githubusercontent.com/krtk-vrm/Zen-turbo-dl/main/README.md",
+  "style": {
+    "chrome": "https://raw.githubusercontent.com/krtk-vrm/Zen-turbo-dl/main/chrome.css"
+  },
+  "preferences": "https://raw.githubusercontent.com/krtk-vrm/Zen-turbo-dl/main/preferences.json",
+  "scripts": {
+    "main.uc.js": {
+      "include": [
+        "chrome://browser/content/browser.xhtml"
+      ]
+    }
+  },
+  "supportsUnload": true,
+  "fork": [
+    "zen"
+  ]
 }

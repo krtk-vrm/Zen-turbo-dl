@@ -1,3 +1,8 @@
+#zen-turbo-hud,
+#zen-turbo-hud * {
+  box-sizing: border-box;
+}
+
 #zen-turbo-hud {
   position: fixed;
   right: 16px;
@@ -22,10 +27,11 @@
 }
 
 #zen-turbo-hud[hidden] {
-  display: none;
+  display: none !important;
 }
 
 #zen-turbo-hud.is-visible {
+  display: block;
   opacity: 1;
   transform: translateY(0);
 }
