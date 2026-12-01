@@ -1,0 +1,10 @@
+{
+  "id": "zen-turbo-dl",
+  "name": "Zen Turbo DL",
+  "description": "Accelerates large file downloads in Zen Browser via a local aria2 JSON-RPC daemon.",
+  "author": "krtk-vrm",
+  "version": "1.0.0",
+  "preferences": "preferences.json",
+  "style": "chrome.css",
+  "script": "main.uc.js"
+}

@@ -1,0 +1,87 @@
+#zen-turbo-hud {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2147483647;
+  width: 280px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(18, 18, 22, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  color: #f4f4f6;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 12px;
+  line-height: 1.35;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+
+#zen-turbo-hud[hidden] {
+  display: none;
+}
+
+#zen-turbo-hud.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+#zen-turbo-hud .zen-turbo-header {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(244, 244, 246, 0.62);
+  margin-bottom: 8px;
+}
+
+#zen-turbo-hud .zen-turbo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#zen-turbo-hud .zen-turbo-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+#zen-turbo-hud .zen-turbo-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: #ffffff;
+}
+
+#zen-turbo-hud .zen-turbo-meta {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: rgba(244, 244, 246, 0.78);
+}
+
+#zen-turbo-hud .zen-turbo-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+#zen-turbo-hud .zen-turbo-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #4f8cff, #72d6ff);
+  transition: width 200ms ease;
+}
